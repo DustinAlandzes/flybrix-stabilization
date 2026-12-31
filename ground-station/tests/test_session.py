@@ -60,6 +60,31 @@ def test_explicit_arm_holds_zero_until_status_armed_then_allows_bounded_throttle
     assert (enabled, throttle, pitch, roll, yaw, aux) == (1, 500, -100, 100, 100, 1)
 
 
+def test_telemetry_loss_latches_disarm_until_explicit_rearm():
+    now = 1_000_000_000
+    config = SessionConfig(limits=SetpointLimits(100, 100, 100, 500))
+    session = GroundStationSession(FakeTransport(), config, clock_ns=lambda: now)
+    session.handle_bytes(state_wire(0), now)
+    session.arm(now)
+    session.handle_bytes(state_wire(STATUS_ARMED, mode=SAFETY_ARMED), now + 1)
+    session.set_attitude(AttitudeSetpoint(0, 0, 0, 400))
+    assert rc_body(session.command_wire(now + 1)[0])[1] == 400
+
+    stale = now + 10_000_000_000
+    assert rc_body(session.command_wire(stale)[0])[0] == 0
+    assert not session.arm_requested
+    assert session.latched_disarmed
+
+    session.handle_bytes(state_wire(STATUS_ARMED, mode=SAFETY_ARMED), stale + 1)
+    enabled, throttle, pitch, roll, yaw, aux = rc_body(session.command_wire(stale + 1)[0])
+    assert (enabled, throttle, pitch, roll, yaw, aux) == (0, 0, 0, 0, 0, 0)
+
+    session.set_attitude(AttitudeSetpoint())
+    session.handle_bytes(state_wire(0), stale + 2)
+    session.arm(stale + 2)
+    assert rc_body(session.command_wire(stale + 2)[0])[0] == 1
+
+
 def test_kill_latches_and_sends_immediate_disabled_burst():
     async def scenario():
         fake = FakeTransport()

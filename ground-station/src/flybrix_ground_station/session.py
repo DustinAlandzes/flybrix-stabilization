@@ -129,9 +129,13 @@ class GroundStationSession:
 
     def command_wire(self, now_ns: int | None = None) -> tuple[bytes, AttitudeSetpoint]:
         now_ns = self.clock_ns() if now_ns is None else now_ns
-        allowed = self.arm_requested and not self.latched_disarmed and self._telemetry_allows_arm(
-            now_ns
-        )
+        telemetry_ok = self._telemetry_allows_arm(now_ns)
+        if self.arm_requested and not telemetry_ok:
+            # Lost safety telemetry: drop the arm request so recovery cannot re-arm.
+            self.arm_requested = False
+            self.latched_disarmed = True
+            self._record("action", now_ns, action="telemetry_lost_disarm_latched")
+        allowed = self.arm_requested and not self.latched_disarmed and telemetry_ok
         output = self.setpoint.bounded(self.config.limits)
         telemetry = self.telemetry
         firmware_armed = bool(
