@@ -1,5 +1,5 @@
 [toolchain]
-channel = "stable"
+channel = "1.92.0"
 # thumbv7em-none-eabi = Cortex-M4, soft-float ABI. This is the right target for the Teensy 3.2
 # (MK20DX256, no FPU). Do NOT use thumbv7em-none-eabihf: it emits FPU instructions that fault on this chip.
 targets = ["thumbv7em-none-eabi"]

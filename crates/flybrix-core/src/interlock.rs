@@ -60,7 +60,7 @@ pub struct FbLimits {
     pub throttle_slew_up_per_s: u16,
     /// Throttle ramp-down rate during failsafe, counts per second.
     pub failsafe_descent_per_s: u16,
-    /// Arming is refused unless throttle is at or below this.
+    /// Arming is refused unless throttle is in 0..=this value.
     pub arm_throttle_max: u16,
     /// A setpoint older than this triggers failsafe. Valid range 10 ms to 5 s.
     pub timeout_us: u32,
@@ -154,7 +154,7 @@ impl FbCore {
         }
         if self.mode == FB_MODE_DISARMED
             && self.rearm_ok == 1
-            && sp.throttle <= self.limits.arm_throttle_max as i16
+            && (0..=self.limits.arm_throttle_max as i16).contains(&sp.throttle)
         {
             self.mode = FB_MODE_ARMED;
             self.out = FbSetpoint::default();
@@ -333,14 +333,16 @@ mod tests {
     }
 
     #[test]
-    fn refuses_to_arm_with_throttle_above_limit() {
+    fn refuses_to_arm_with_throttle_outside_safe_range() {
         let mut c = FbCore::new(limits());
         let mut out = FbSetpoint::default();
         c.on_setpoint(0, sp(0, 0, 0, 0), false);
-        c.on_setpoint(20 * MS, sp(21, 0, 0, 0), true);
+        c.on_setpoint(20 * MS, sp(-1, 0, 0, 0), true);
         assert_eq!(c.step(25 * MS, &mut out), FB_MODE_DISARMED);
-        c.on_setpoint(40 * MS, sp(20, 0, 0, 0), true);
-        assert_eq!(c.step(45 * MS, &mut out), FB_MODE_ARMED);
+        c.on_setpoint(40 * MS, sp(21, 0, 0, 0), true);
+        assert_eq!(c.step(45 * MS, &mut out), FB_MODE_DISARMED);
+        c.on_setpoint(60 * MS, sp(20, 0, 0, 0), true);
+        assert_eq!(c.step(65 * MS, &mut out), FB_MODE_ARMED);
     }
 
     #[test]

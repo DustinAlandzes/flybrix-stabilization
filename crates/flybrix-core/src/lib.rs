@@ -17,6 +17,14 @@ pub use interlock::{
 
 /// Bump when a `#[repr(C)]` struct layout or function signature changes.
 pub const FB_CORE_ABI_VERSION: u32 = 1;
+/// Firmware command bit for the unchanged `SET_SERIAL_RC` body.
+pub const FB_COMMAND_SET_SERIAL_RC: u8 = 18;
+/// Wire length of the unchanged `SET_SERIAL_RC` body.
+pub const FB_SERIAL_RC_BODY_LEN: u8 = 10;
+/// Additive state bit carrying safety protocol version and core mode.
+pub const FB_STATE_SAFETY: u8 = 27;
+/// Version byte carried first in the safety state field.
+pub const FB_SAFETY_PROTOCOL_VERSION: u8 = 1;
 
 /// A panic on the MCU parks the core. The C++ shell should run the K20 watchdog (WDOG) so that a hang resets
 /// the board and the radio-link failsafe takes over; see docs/FIRMWARE_INTEGRATION.md.
@@ -198,5 +206,27 @@ mod ffi_tests {
     #[test]
     fn abi_version_is_exposed() {
         assert_eq!(fb_core_abi_version(), FB_CORE_ABI_VERSION);
+        assert_eq!(
+            FB_COMMAND_SET_SERIAL_RC,
+            flybrix_proto::msg::cmd::SET_SERIAL_RC
+        );
+        assert_eq!(
+            usize::from(FB_SERIAL_RC_BODY_LEN),
+            flybrix_proto::msg::SerialRc::WIRE_LEN
+        );
+        assert_eq!(FB_STATE_SAFETY, flybrix_proto::state::bit::SAFETY);
+        assert_eq!(
+            FB_MODE_DISARMED,
+            flybrix_proto::state::safety_mode::DISARMED
+        );
+        assert_eq!(FB_MODE_ARMED, flybrix_proto::state::safety_mode::ARMED);
+        assert_eq!(
+            FB_MODE_FAILSAFE,
+            flybrix_proto::state::safety_mode::FAILSAFE
+        );
+        assert_eq!(
+            FB_SAFETY_PROTOCOL_VERSION,
+            flybrix_proto::SAFETY_PROTOCOL_VERSION
+        );
     }
 }

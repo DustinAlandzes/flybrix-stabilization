@@ -22,6 +22,9 @@ pub mod msg;
 pub mod rc;
 pub mod state;
 
+/// Version of the additive state-bit-27 safety telemetry contract.
+pub const SAFETY_PROTOCOL_VERSION: u8 = 1;
+
 /// Errors for every fallible operation in this crate.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Error {

@@ -101,11 +101,21 @@ mode = fb_core_step(&core, micros(), &out);                               // eve
 fb_core_kill(&core);                                                      // kill switch
 ```
 
+The generated header also exports the cross-repository constants `FB_COMMAND_SET_SERIAL_RC`,
+`FB_SERIAL_RC_BODY_LEN`, `FB_STATE_SAFETY`, `FB_SAFETY_PROTOCOL_VERSION`, and `FB_CORE_ABI_VERSION`.
+`scripts/check-firmware-contract.sh` verifies those values against the legacy firmware enums and regenerates the C
+header and firmware COBS vectors in check-only mode.
+
+When the firmware adds safety telemetry, state bit `FB_STATE_SAFETY` appends two bytes in this order:
+`FB_SAFETY_PROTOCOL_VERSION`, then `fb_core_mode(&core)`. The field is emitted only when requested in the state mask,
+so all existing masks and frames remain unchanged.
+
 Behaviour (tests in `crates/flybrix-core/src/interlock.rs`):
 * Boots disarmed. An arm request that is already high at boot is ignored until it has been seen low.
-* Arms only when the arm request is on and throttle <= `arm_throttle_max`.
+* Arms only when the arm request is on and throttle is in `0..=arm_throttle_max`.
 * Output = clamp (throttle 0..`max_throttle`, tilt +-`max_tilt`, yaw +-`max_yaw`) then slew limit
   (throttle limited upward only; any decrease is immediate).
 * Arm request low: disarm now, zero output.
-* No setpoint for `timeout_us`: failsafe. Level out, throttle ramps down at `failsafe_descent_per_s`, then disarm.
+* `fb_core_on_setpoint` records receipt time from the firmware's local `micros()` clock. No setpoint received for
+  `timeout_us` triggers failsafe. Level out, throttle ramps down at `failsafe_descent_per_s`, then disarm.
   Latched: setpoints returning do not resume flight; the arm request must go low and high again.

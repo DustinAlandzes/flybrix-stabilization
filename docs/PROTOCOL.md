@@ -79,6 +79,11 @@ throttle 0..4095, pitch/roll/yaw -2047..2047. In `Control::calculateControlVecto
 | 9 | PRESSURE u32 | 4 | | 10 | RX_PPM 6 x u16 | 12 |
 | 11 | AUX_CHAN_MASK u8 | 1 | | 12 | COMMANDS 4 x i16 | 8 |
 
+State bit 27 is an additive stabilization extension named `SAFETY`. Its two-byte body is
+`protocol_version:u8, core_mode:u8`; protocol version 1 uses core modes 0 = disarmed, 1 = armed, and 2 = failsafe.
+The legacy firmware ends its state enum at bit 27, so this extension follows every existing field. A state mask that
+does not request bit 27 has exactly the same field order and encoded bytes as before.
+
 `STATUS` bits are in `flybrix_proto::rc::status` (ARMED = bit 10, NO_SIGNAL = bit 3, BATTERY_LOW = bit 11, ...).
 
 ### Response (type 255)
@@ -93,27 +98,25 @@ Read from the code. None of it has been measured on hardware.
   module is configured with AT commands (`at$uen`, `at$ubr 57600`, `at$ufc 00`) to be a pass-through UART. The
   BLE connection interval is chosen by the module and the central, not by this firmware, so the 15 ms / 30 ms
   figures in the plan cannot be confirmed from this repo.
-* **Board to host throughput.** The `send bluetooth` task runs every 33 ms and sends one chunk of at most 20 bytes
-  (`Bluetooth() : Channel(100,20)`, comment: "Rigado BMDWare limited to 20B each 30msec"). That is about 600 bytes/s.
-  A state frame with `MICROS, STATUS, V0, KINE_ANGLE, KINE_RATE, KINE_ALTITUDE` is 43 bytes on the wire, so
-  roughly 14 Hz at best. With about 20 body bytes it is roughly 20 Hz. Raw IMU (accel + gyro = 24 bytes) does not fit
-  at 20-30 Hz. For high-rate logs use the on-board SD card (`SET_CARD_RECORDING`, up to ~200 Hz per the `SD state out`
-  task) and merge by `MICROS` afterwards.
-* **Host to board.** One `SET_SERIAL_RC` frame is 18 bytes (19 with the resync prefix), which fits one 20-byte
-  write and takes about 3 ms on the 57600 baud UART. `bluetooth_get` drains the UART at 300 Hz and
-  `bluetooth_processCommand` consumes **one** frame at 40 Hz. The reader keeps only the latest complete frame, so
-  sending faster than 40 Hz drops frames and adds up to 25 ms of quantisation. Send at 20-40 Hz.
-* **Corrupt frame poisons the next one.** `CobsReader::AppendToBuffer` does not reset after a checksum failure.
-  The next frame's bytes are appended to the garbage and that frame fails too. Measured with the firmware's own
-  reader (`tools/golden/gen_golden.cpp`): after one bad frame the next good frame is rejected unless a bare `0x00`
-  is sent first, in which case it is accepted. `encode_frame_resync` adds that prefix. `FrameReader` in this crate
-  resets cleanly and does not have the problem.
+* **Board to host scheduling.** The `send bluetooth` task runs every 33 ms and sends one chunk of at most 20 bytes
+  (`Bluetooth() : Channel(100,20)`, comment: "Rigado BMDWare limited to 20B each 30msec"). These source values do not
+  establish an achieved BLE packet rate. Measure delivery rate and loss on the actual module and central before choosing
+  a telemetry mask or update period; use the on-board SD card for high-rate logs.
+* **Host to board scheduling.** One `SET_SERIAL_RC` frame is 18 bytes (19 with the resync prefix), which fits one
+  configured 20-byte chunk and takes about 3 ms on the 57600 baud UART. `bluetooth_get` drains the UART at 300 Hz and
+  `bluetooth_processCommand` consumes **one** frame at 40 Hz. The reader keeps only the latest complete frame, so the
+  firmware cannot consume commands faster than 40 Hz. This is not a claim about the achieved BLE rate.
+* **Parser recovery contract.** `CobsReader::AppendToBuffer` does not reset after a checksum failure. The next frame's
+  bytes are appended to the garbage and that frame fails too. The firmware-generated golden test demonstrates that a
+  bare `0x00` restores parsing before the next frame. Until the firmware parser resets itself on every delimiter, every
+  sender must use `encode_frame_resync`, which prefixes each frame with that delimiter. Rust `FrameReader` resets after
+  every completed or rejected frame.
 * **Timeout.** Each `SerialRc::query` (40 Hz tick) consumes the "fresh" flag. When no new frame arrived the tracker
   returns the cached command as `Waiting` for `refresh_delay_tolerance = 40` ticks, about 1 s, and then `Timeout`.
   The mux then falls through to the cPPM receiver if present, else a zero command. The effect of losing the link is
   therefore: hold the last setpoint for about 1 s, then zero throttle with no ramp. `flybrix-core` replaces this with a
-  shorter timeout and a ramp. The board's own `FailRx` state (throttle x 0.99 per tick) only acts on a command that is
-  already zero in this path.
+  shorter timeout and a ramp. `fb_core_on_setpoint` records the local `micros()` value when a complete setpoint is
+  received; freshness never depends on a timestamp supplied by the sender.
 * **Source priority.** `RcMux<SerialRc, Receiver>`: serial is source 0 and wins while it is fresh. A cPPM transmitter
   cannot override a live serial stream unless `SET_COMMAND_SOURCES` is changed, and that command also travels over BLE.
 * **Arming.** The board arms itself when AUX1 is LOW: about 40 ticks of upright/stable checks, then

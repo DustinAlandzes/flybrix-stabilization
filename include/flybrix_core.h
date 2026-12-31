@@ -11,6 +11,18 @@
 // Bump when a `#[repr(C)]` struct layout or function signature changes.
 #define FB_CORE_ABI_VERSION 1
 
+// Firmware command bit for the unchanged `SET_SERIAL_RC` body.
+#define FB_COMMAND_SET_SERIAL_RC 18
+
+// Wire length of the unchanged `SET_SERIAL_RC` body.
+#define FB_SERIAL_RC_BODY_LEN 10
+
+// Additive state bit carrying safety protocol version and core mode.
+#define FB_STATE_SAFETY 27
+
+// Version byte carried first in the safety state field.
+#define FB_SAFETY_PROTOCOL_VERSION 1
+
 #define FB_MODE_DISARMED 0
 
 #define FB_MODE_ARMED 1
@@ -34,7 +46,7 @@ typedef struct {
   uint16_t throttle_slew_up_per_s;
   // Throttle ramp-down rate during failsafe, counts per second.
   uint16_t failsafe_descent_per_s;
-  // Arming is refused unless throttle is at or below this.
+  // Arming is refused unless throttle is in 0..=this value.
   uint16_t arm_throttle_max;
   // A setpoint older than this triggers failsafe. Valid range 10 ms to 5 s.
   uint32_t timeout_us;

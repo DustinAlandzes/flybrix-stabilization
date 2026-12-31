@@ -6,8 +6,8 @@ use flybrix_proto::frame::{decode_frame, encode_frame, encode_frame_resync, Fram
 use flybrix_proto::msg::{
     cmd, parse_header, CommandBuilder, MessageType, Response, SerialRc, SOURCE_SERIAL,
 };
-use flybrix_proto::state::{bit, body_len, decode_state};
-use flybrix_proto::Error;
+use flybrix_proto::state::{bit, body_len, decode_state, safety_mode};
+use flybrix_proto::{Error, SAFETY_PROTOCOL_VERSION};
 
 struct Vector {
     name: &'static str,
@@ -236,11 +236,24 @@ fn state_decoder_matches_firmware_encoded_state() {
 }
 
 #[test]
+fn safety_state_extension_matches_firmware_framing() {
+    let v = vector("state_safety_failsafe");
+    let (kind, mask, body) = parse_header(&v.payload).unwrap();
+    assert_eq!(kind, MessageType::State);
+    assert_eq!(mask, 1 << bit::SAFETY);
+    assert_eq!(body.len(), 2);
+    let safety = decode_state(mask, body).unwrap().safety.unwrap();
+    assert_eq!(safety.protocol_version, SAFETY_PROTOCOL_VERSION);
+    assert_eq!(safety.core_mode, safety_mode::FAILSAFE);
+}
+
+#[test]
 fn state_decoder_skips_unused_fields_by_size() {
     // ACCEL (12) + MOTOR_OUT (16) + LOOP_COUNT (4): the decoder must land on the right bytes.
     let mask = (1u32 << bit::ACCEL)
         | (1 << bit::MOTOR_OUT)
         | (1 << bit::LOOP_COUNT)
+        | (1 << bit::SAFETY)
         | (1 << bit::PID_TX_SLAVE);
     let mut body = Vec::new();
     for f in [1.0f32, 2.0, 3.0] {
@@ -251,10 +264,12 @@ fn state_decoder_skips_unused_fields_by_size() {
         body.extend_from_slice(&(100 + m).to_le_bytes());
     }
     body.extend_from_slice(&77u32.to_le_bytes());
+    body.extend_from_slice(&[SAFETY_PROTOCOL_VERSION, 1]);
     let s = decode_state(mask, &body).unwrap();
     assert_eq!(s.accel, Some([1.0, 2.0, 3.0]));
     assert_eq!(s.motor_out.unwrap()[7], 107);
     assert_eq!(s.loop_count, Some(77));
+    assert_eq!(s.safety.unwrap().core_mode, 1);
 }
 
 #[test]

@@ -10,6 +10,10 @@ static_assert(sizeof(FbSetpoint) == 8, "FbSetpoint layout");
 static_assert(sizeof(FbLimits) == 20, "FbLimits layout");
 static_assert(sizeof(FbCore) == 48, "FbCore layout");
 static_assert(alignof(FbCore) == 4, "FbCore alignment");
+static_assert(FB_COMMAND_SET_SERIAL_RC == 18, "SET_SERIAL_RC command bit");
+static_assert(FB_SERIAL_RC_BODY_LEN == 10, "SET_SERIAL_RC body length");
+static_assert(FB_STATE_SAFETY == 27, "safety state bit");
+static_assert(FB_SAFETY_PROTOCOL_VERSION == 1, "safety protocol version");
 
 #define CHECK(x) do { if (!(x)) { std::printf("FAIL line %d: %s\n", __LINE__, #x); return 1; } } while (0)
 
@@ -24,10 +28,16 @@ int main() {
     static FbCore core;  // static allocation, as it would be on the Teensy
     CHECK(fb_core_init(&core, &limits) == 1);
 
-    FbSetpoint sp = {0, 0, 0, 0}, out = {1, 1, 1, 1};
+    // Negative throttle cannot satisfy the arming interlock.
+    FbSetpoint sp = {-1, 0, 0, 0}, out = {1, 1, 1, 1};
     uint32_t t = 1000000;
+    fb_core_on_setpoint(&core, t, &sp, 0);
+    t += 20000;
+    fb_core_on_setpoint(&core, t, &sp, 1);
+    CHECK(fb_core_step(&core, t, &out) == FB_MODE_DISARMED);
 
     // Arm switch low, then high with throttle low.
+    sp = {0, 0, 0, 0};
     fb_core_on_setpoint(&core, t, &sp, 0);
     t += 20000;
     fb_core_on_setpoint(&core, t, &sp, 1);

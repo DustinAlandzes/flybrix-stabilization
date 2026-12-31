@@ -102,6 +102,12 @@ int main() {
         b.add<float>(0.75f);                                            // altitude (m)
         emit("state_angle_rate_alt", b);
     }
+    {  // Additive safety state extension (bit 27): protocol version, then flybrix-core mode
+        Both<32> b;
+        b.add<uint8_t>(0); b.add<uint32_t>(1u << 27);
+        b.add<uint8_t>(1); b.add<uint8_t>(2);
+        emit("state_safety_failsafe", b);
+    }
     {  // Response (type 255): echoed mask, then the ack bits
         Both<12> b;
         b.add<uint8_t>(255); b.add<uint32_t>((1u << 0) | (1u << 18)); b.add<uint32_t>(1u << 18);

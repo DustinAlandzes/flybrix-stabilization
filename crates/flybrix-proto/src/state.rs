@@ -33,7 +33,15 @@ pub mod bit {
     pub const KINE_RATE: u8 = 24;
     pub const KINE_ALTITUDE: u8 = 25;
     pub const LOOP_COUNT: u8 = 26;
-    pub const END_OF_STATES: u8 = 27;
+    /// Additive stabilization extension: safety protocol version and `flybrix-core` mode.
+    pub const SAFETY: u8 = 27;
+    pub const END_OF_STATES: u8 = 28;
+}
+
+pub mod safety_mode {
+    pub const DISARMED: u8 = 0;
+    pub const ARMED: u8 = 1;
+    pub const FAILSAFE: u8 = 2;
 }
 
 /// Wire size in bytes of each state field, indexed by bit number.
@@ -59,6 +67,7 @@ pub const FIELD_SIZES: [usize; bit::END_OF_STATES as usize] = [
     12, // KINE_RATE      pitch, roll, yaw (rad/s) f32
     4,  // KINE_ALTITUDE  f32 (m)
     4,  // LOOP_COUNT     u32
+    2,  // SAFETY         protocol_version u8, core_mode u8
 ];
 
 /// Mask covering every defined state field.
@@ -90,6 +99,13 @@ pub struct RcCommand {
     pub yaw: i16,
 }
 
+/// Additive safety telemetry carried by state bit 27.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct SafetyState {
+    pub protocol_version: u8,
+    pub core_mode: u8,
+}
+
 /// The subset of state fields this project uses. Fields that were not in the mask are `None`.
 /// Everything else in the message is skipped by size.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
@@ -111,6 +127,7 @@ pub struct State {
     /// Barometric altitude change, metres.
     pub altitude: Option<f32>,
     pub loop_count: Option<u32>,
+    pub safety: Option<SafetyState>,
 }
 
 struct Cursor<'a> {
@@ -196,6 +213,12 @@ pub fn decode_state(mask: u32, body: &[u8]) -> Result<State, Error> {
             bit::KINE_RATE => s.rate = Some(c.rot()),
             bit::KINE_ALTITUDE => s.altitude = Some(c.f32()),
             bit::LOOP_COUNT => s.loop_count = Some(c.u32()),
+            bit::SAFETY => {
+                s.safety = Some(SafetyState {
+                    protocol_version: c.take::<1>()[0],
+                    core_mode: c.take::<1>()[0],
+                })
+            }
             other => c.skip(FIELD_SIZES[other as usize]),
         }
     }
