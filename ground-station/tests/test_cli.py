@@ -1,10 +1,19 @@
 import asyncio
+from pathlib import Path
 
 import pytest
 
-from flybrix_ground_station.cli import _link, _parser, _run_interactive
+from flybrix_ground_station.cli import _link, _parser, _run_interactive, main
 from flybrix_ground_station.session import GroundStationSession, SessionConfig
 from flybrix_ground_station.transport import FakeTransport
+
+FIXTURE = Path(__file__).parent / "fixtures/session.jsonl"
+
+
+@pytest.mark.parametrize("speed", ["-1", "nan", "inf"])
+def test_replay_cli_rejects_invalid_speed(speed):
+    with pytest.raises(SystemExit, match="finite non-negative"):
+        main(["replay", str(FIXTURE), "--speed", speed])
 
 
 def test_interactive_cli_exits_when_transport_disconnects_without_input():

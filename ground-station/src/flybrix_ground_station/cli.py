@@ -3,6 +3,7 @@
 import argparse
 import asyncio
 import json
+import math
 import sys
 from collections.abc import Awaitable, Callable
 from pathlib import Path
@@ -146,10 +147,12 @@ async def _link(args: argparse.Namespace) -> None:
 def main(argv: list[str] | None = None) -> int:
     args = _parser().parse_args(argv)
     if args.command == "replay":
-        if args.speed < 0:
-            raise SystemExit("--speed must be non-negative")
+        if not math.isfinite(args.speed) or args.speed < 0:
+            raise SystemExit("--speed must be a finite non-negative number")
         # speed 0 is virtual time: no sleeps, live imports, adapters, sockets, or devices.
-        for item in replay_file(args.path, normalize=args.normalize):
+        for item in replay_file(
+            args.path, normalize=args.normalize, speed=args.speed
+        ):
             print(canonical_json(item))
         return 0
     if args.command == "analyze":

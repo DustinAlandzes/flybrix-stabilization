@@ -1,5 +1,7 @@
 """Deterministic virtual-clock replay through the production decoder and metrics."""
 
+import math
+import time
 from pathlib import Path
 from typing import Any
 
@@ -8,15 +10,25 @@ from .metrics import LinkMetrics
 from .recording import read_jsonl, record
 
 
-def replay_file(path: str | Path, *, normalize: bool = False) -> list[dict[str, Any]]:
+def replay_file(
+    path: str | Path, *, normalize: bool = False, speed: float = 0
+) -> list[dict[str, Any]]:
+    if not math.isfinite(speed) or speed < 0:
+        raise ValueError("speed must be a finite non-negative number")
     source = read_jsonl(path)
     if not source:
         return []
     origin = source[0]["timestamp_ns"] if normalize else 0
+    previous_timestamp_ns = source[0]["timestamp_ns"]
     decoder = FrameStreamDecoder()
     metrics = LinkMetrics()
     output: list[dict[str, Any]] = []
     for item in source:
+        if speed > 0:
+            delay_ns = item["timestamp_ns"] - previous_timestamp_ns
+            if delay_ns:
+                time.sleep(delay_ns / 1_000_000_000 / speed)
+        previous_timestamp_ns = item["timestamp_ns"]
         timestamp_ns = item["timestamp_ns"] - origin
         copied = {**item, "timestamp_ns": timestamp_ns}
         output.append(copied)
