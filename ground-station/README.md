@@ -1,6 +1,6 @@
 # ground-station (not implemented)
 
-Laptop-side software. Nothing here yet by design; see `docs/PLAN.md`, phases 0 to 3.
+Laptop-side software. Nothing here yet by design; see [`../docs/PROTOCOL.md`](../docs/PROTOCOL.md) for the wire protocol.
 
 Planned pieces:
 
@@ -8,6 +8,6 @@ Planned pieces:
    loss. Either a Rust binary using `flybrix-proto` with `btleplug`, or a small Python script using `bleak` that is checked
    against `crates/flybrix-proto/tests/golden_vectors.txt`.
 2. **Pose tracker** (phase 2): camera, AprilTag, `solvePnP`, publishes `(t, x, y, z, yaw, valid)`.
-3. **Outer loop** (phase 3): pose to setpoints, kill key, geofence, logging per the schema in the plan.
+3. **Outer loop**: pose to setpoints, kill key, geofence, and logging.
 
 BLE only, on the local machine. Nothing is exposed to the network.

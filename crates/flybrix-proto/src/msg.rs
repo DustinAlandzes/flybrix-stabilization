@@ -186,7 +186,7 @@ impl<'a> CommandBuilder<'a> {
         self.put(cmd::REQ_ENABLE_ITERATION, &[flag])
     }
 
-    /// Motor-override mode on/off. Do not use in flight; see `docs/PLAN.md` safety rules.
+    /// Motor-override mode on/off. Do not use in flight.
     pub fn set_command_override(&mut self, on: bool) -> Result<&mut Self, Error> {
         self.put(cmd::SET_COMMAND_OVERRIDE, &[u8::from(on)])
     }
