@@ -1,0 +1,6 @@
+{"format":"flybrix-jsonl-v1","timestamp_ns":1000000000,"type":"metadata"}
+{"command_mask":262144,"timestamp_ns":1025000000,"type":"tx","wire_hex":"0345010102040701e8039cffc80101020100"}
+{"timestamp_ns":1050000000,"type":"rx","wire_hex":"020b0101010408010200"}
+{"timestamp_ns":1075000000,"type":"rx","wire_hex":"04feff010204010102040100"}
+{"action":"kill_latched","timestamp_ns":1100000000,"type":"action"}
+{"error":"recorded link ended; delivery unknown","timestamp_ns":1125000000,"type":"error"}
