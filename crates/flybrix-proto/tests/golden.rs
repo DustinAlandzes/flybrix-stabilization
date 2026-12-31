@@ -292,7 +292,7 @@ fn bad_checksum_is_rejected_and_reader_recovers_on_next_frame() {
         Some(Error::ChecksumMismatch)
     );
 
-    // The firmware's reader would reject the next good frame here (see PROTOCOL.md); ours must not.
+    // A bad frame must not prevent the following delimiter-bounded frame from decoding.
     let mut r = FrameReader::<1000>::new();
     let mut errors = 0;
     for &b in &bad {
@@ -323,22 +323,26 @@ fn truncated_and_empty_frames_are_errors() {
 }
 
 #[test]
-fn reader_overflow_reports_and_resets() {
-    let mut r = FrameReader::<8>::new();
-    for _ in 0..8 {
+fn reader_overflow_discards_valid_looking_suffix_through_delimiter() {
+    let v = vector("set_serial_rc_basic");
+    let mut r = FrameReader::<64>::new();
+    for _ in 0..64 {
         assert_eq!(r.push(1).unwrap(), None);
     }
     assert_eq!(r.push(1).err(), Some(Error::Overflow));
-    // Still usable afterwards.
-    let v = vector("set_serial_rc_basic");
-    let mut r = FrameReader::<64>::new();
+
+    for &b in &v.frame[..v.frame.len() - 1] {
+        assert_eq!(r.push(b).unwrap(), None);
+    }
+    assert_eq!(r.push(0).unwrap(), None);
+
     let mut got = None;
     for &b in &v.frame {
         if let Some(p) = r.push(b).unwrap() {
             got = Some(p.to_vec());
         }
     }
-    assert!(got.is_some());
+    assert_eq!(got.unwrap(), v.payload);
 }
 
 #[test]

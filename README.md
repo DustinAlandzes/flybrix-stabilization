@@ -64,7 +64,7 @@ Install the package only into the project environment:
 /projects/sandbox/.venvs/flybrix/bin/python -m pip install -e '/projects/sandbox/flybrix-stabilization/ground-station[test]'
 ```
 
-The ground station provides local serial and Nordic UART BLE transports plus fake and replay transports. It bounds attitude/throttle setpoints before encoding, requires explicit arming and fresh matching safety telemetry, holds throttle at zero until firmware `STATUS.ARMED`, sends immediate/final disarm bursts, and exposes no raw motor PWM or network control API. Raw receive chunks remain in JSONL logs, while receive packet metrics count complete decoded frames. Offline replay at speed zero uses virtual time and opens no hardware transport.
+The ground station provides local USB serial and Nordic UART BLE transports plus fake and replay transports. USB serial is the default bench path. BLE control is fail-closed unless the operator supplies the conspicuous `--allow-unverified-ble` hardware-validation override because pairing, bonding, encryption, and reconnect behavior remain unverified on Flybrix/Rigado hardware. It bounds attitude/throttle setpoints before encoding, waits for the telemetry-configuration ACK and fresh matching telemetry before periodic commands, requires explicit arming and fresh matching safety telemetry, holds throttle at zero until firmware `STATUS.ARMED`, sends immediate/final disarm bursts, and exposes no raw motor PWM or network control API. Raw receive chunks remain in JSONL logs, while receive packet metrics count complete decoded frames. Offline replay at speed zero uses virtual time and opens no hardware transport.
 
 See [ground-station/README.md](ground-station/README.md) for commands and the safety model.
 

@@ -1,5 +1,7 @@
 import asyncio
+import json
 import struct
+from io import StringIO
 
 import pytest
 
@@ -12,6 +14,7 @@ from flybrix_ground_station.models import (
     SafetyTelemetry,
     SetpointLimits,
 )
+from flybrix_ground_station.recording import JsonlRecorder
 from flybrix_ground_station.session import GroundStationSession, SessionConfig
 from flybrix_ground_station.transport import FakeTransport
 
@@ -19,6 +22,10 @@ from flybrix_ground_station.transport import FakeTransport
 def state_wire(status, version=1, mode=SAFETY_DISARMED):
     mask = (1 << 1) | (1 << 27)
     return encode_frame(struct.pack("<BIHBB", 0, mask, status, version, mode))
+
+
+def response_wire(mask, ack):
+    return encode_frame(struct.pack("<BII", 255, mask, ack))
 
 
 def rc_body(wire):
@@ -97,6 +104,77 @@ def test_receive_metrics_count_decoded_frames_not_transport_chunks():
     session.handle_bytes(wire[split:], 20)
     session.handle_bytes(wire + wire, 30)
     assert session.metrics.rx_times == [20, 30, 30]
+
+
+def test_configuration_ack_and_telemetry_precede_periodic_commands():
+    async def scenario():
+        fake = FakeTransport()
+        session = GroundStationSession(
+            fake,
+            SessionConfig(
+                rate_hz=40,
+                telemetry_timeout_ms=100,
+                configuration_attempts=2,
+                disarm_burst=1,
+            ),
+        )
+        run_task = asyncio.create_task(session.run(asyncio.Event()))
+
+        async def wait_for_sent(count):
+            while len(fake.sent) < count:
+                await asyncio.sleep(0)
+
+        await asyncio.wait_for(wait_for_sent(1), timeout=0.1)
+        await asyncio.sleep(0.02)
+        assert len(fake.sent) == 1
+        setup = decode_frame(fake.sent[0][1:])
+        setup_mask = struct.unpack_from("<I", setup, 1)[0]
+
+        # A coalesced ACK and state chunk unlocks commands; no setup-plus-command
+        # pair can be drained together by the firmware before this response.
+        fake.feed(response_wire(setup_mask, setup_mask & ~1) + state_wire(0))
+        await asyncio.wait_for(wait_for_sent(2), timeout=0.1)
+        assert struct.unpack_from("<I", decode_frame(fake.sent[1][1:]), 1)[0] & (1 << 18)
+
+        fake.disconnect()
+        await asyncio.wait_for(run_task, timeout=0.2)
+
+    asyncio.run(scenario())
+
+
+def test_delayed_send_records_after_concurrent_receive_event():
+    class DelayedTransport(FakeTransport):
+        def __init__(self):
+            super().__init__()
+            self.started = asyncio.Event()
+            self.release = asyncio.Event()
+
+        async def send(self, wire):
+            self.started.set()
+            await self.release.wait()
+            await super().send(wire)
+
+    async def scenario():
+        stream = StringIO()
+        timestamps = iter((0, 30))
+        fake = DelayedTransport()
+        await fake.connect()
+        session = GroundStationSession(
+            fake,
+            recorder=JsonlRecorder(stream),
+            clock_ns=lambda: next(timestamps),
+        )
+        send_task = asyncio.create_task(session.send_command(now_ns=10))
+        await fake.started.wait()
+        session.handle_bytes(state_wire(0), now_ns=20)
+        fake.release.set()
+        await send_task
+
+        records = [json.loads(line) for line in stream.getvalue().splitlines()]
+        assert [item["timestamp_ns"] for item in records] == [0, 20, 20, 30]
+        assert [item["type"] for item in records] == ["metadata", "rx", "state", "tx"]
+
+    asyncio.run(scenario())
 
 
 def test_rate_validation():

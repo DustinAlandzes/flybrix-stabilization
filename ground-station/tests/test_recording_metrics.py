@@ -46,7 +46,23 @@ def test_stable_observed_metrics_and_fifo_ack_matching():
     report = metrics.report()
     assert report["tx_observed_hz"] == 40.0
     assert report["rx_observed_hz"] == pytest.approx(100 / 3)
-    assert report["ack_success_rate"] == 0.5
+    assert report["ack_response_delivery_rate"] == pytest.approx(2 / 3)
+    assert report["ack_acceptance_rate"] == 0.5
+    assert report["ack_requests"] == 3
+    assert report["ack_responses"] == 2
+    assert report["ack_outstanding"] == 1
     assert report["ack_rtt_ns"]["p50"] == 12_500_000
     assert "not command-to-effect" in report["latency_note"]
     assert "BLE" not in json.dumps(report)
+
+
+def test_ack_delivery_rate_counts_unanswered_requests():
+    metrics = LinkMetrics()
+    mask = 1 | (1 << 18)
+    for timestamp in range(10):
+        metrics.note_tx(timestamp, mask)
+    metrics.note_ack(10, mask, 1 << 18)
+    report = metrics.report()
+    assert report["ack_response_delivery_rate"] == 0.1
+    assert report["ack_acceptance_rate"] == 1.0
+    assert report["ack_outstanding"] == 9

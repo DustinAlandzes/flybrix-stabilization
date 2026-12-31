@@ -35,6 +35,7 @@ class SessionConfig:
     safety_protocol_version: int = SAFETY_PROTOCOL_VERSION
     limits: SetpointLimits = field(default_factory=SetpointLimits)
     disarm_burst: int = 3
+    configuration_attempts: int = 3
     resync: bool = True
 
     def __post_init__(self) -> None:
@@ -44,6 +45,8 @@ class SessionConfig:
             raise ValueError("telemetry timeout must be positive")
         if self.disarm_burst < 1:
             raise ValueError("disarm burst must be positive")
+        if self.configuration_attempts < 1:
+            raise ValueError("configuration attempts must be positive")
 
 
 class GroundStationSession:
@@ -68,6 +71,10 @@ class GroundStationSession:
         self.delivery_unknown = False
         self._send_lock = asyncio.Lock()
         self._stopping = False
+        self._configuration_acknowledged = False
+        self._configuration_ready = asyncio.Event()
+        configuration_payload = build_telemetry_request(round(1000 / self.config.rate_hz))
+        self._configuration_mask = struct.unpack_from("<I", configuration_payload, 1)[0]
         self._record(
             "metadata",
             self.clock_ns(),
@@ -100,14 +107,25 @@ class GroundStationSession:
         self._record("action", now_ns, action="kill_latched")
         await self._send_disarm_burst()
 
-    def _telemetry_allows_arm(self, now_ns: int) -> bool:
+    def _telemetry_matches_configuration(self, now_ns: int) -> bool:
         telemetry = self.telemetry
         return bool(
             telemetry
             and telemetry.protocol_version == self.config.safety_protocol_version
-            and telemetry.core_mode != SAFETY_FAILSAFE
             and telemetry.is_fresh(now_ns, self.telemetry_timeout_ns)
         )
+
+    def _telemetry_allows_arm(self, now_ns: int) -> bool:
+        telemetry = self.telemetry
+        return bool(
+            self._telemetry_matches_configuration(now_ns)
+            and telemetry
+            and telemetry.core_mode != SAFETY_FAILSAFE
+        )
+
+    def _update_configuration_ready(self, now_ns: int) -> None:
+        if self._configuration_acknowledged and self._telemetry_matches_configuration(now_ns):
+            self._configuration_ready.set()
 
     def command_wire(self, now_ns: int | None = None) -> tuple[bytes, AttitudeSetpoint]:
         now_ns = self.clock_ns() if now_ns is None else now_ns
@@ -141,7 +159,6 @@ class GroundStationSession:
         wire, output = self.command_wire(now_ns)
         await self._send(
             wire,
-            now_ns,
             output={
                 "roll": output.roll,
                 "pitch": output.pitch,
@@ -150,9 +167,10 @@ class GroundStationSession:
             },
         )
 
-    async def _send(self, wire: bytes, timestamp_ns: int, **fields: object) -> None:
+    async def _send(self, wire: bytes, **fields: object) -> None:
         async with self._send_lock:
             await self.transport.send(wire)
+            timestamp_ns = self.clock_ns()
         payload_frame = wire[1:] if wire.startswith(b"\x00") else wire
         from .codec import decode_frame
 
@@ -172,9 +190,8 @@ class GroundStationSession:
             resync=self.config.resync,
         )
         for _ in range(self.config.disarm_burst):
-            now_ns = self.clock_ns()
             try:
-                await asyncio.wait_for(self._send(wire, now_ns, disarm=True), timeout=0.25)
+                await asyncio.wait_for(self._send(wire, disarm=True), timeout=0.25)
             except (TimeoutError, TransportDisconnected):
                 self.delivery_unknown = True
                 self._record(
@@ -209,6 +226,7 @@ class GroundStationSession:
                     self.telemetry = SafetyTelemetry(
                         message.safety_version, message.safety_mode, message.status, now_ns
                     )
+                    self._update_configuration_ready(now_ns)
                 self._record(
                     "state",
                     now_ns,
@@ -220,6 +238,13 @@ class GroundStationSession:
                 )
             elif isinstance(message, ResponseMessage):
                 self.metrics.note_ack(now_ns, message.mask, message.ack)
+                required_ack = self._configuration_mask & ~1
+                if (
+                    message.mask == self._configuration_mask
+                    and message.ack & required_ack == required_ack
+                ):
+                    self._configuration_acknowledged = True
+                    self._update_configuration_ready(now_ns)
                 self._record(
                     "state", now_ns, message="response", mask=message.mask, ack=message.ack
                 )
@@ -241,21 +266,46 @@ class GroundStationSession:
             await self.send_command()
             await asyncio.sleep(period)
 
+    async def _configure(
+        self, lifecycle_tasks: set[asyncio.Task[None]]
+    ) -> bool:
+        payload = build_telemetry_request(round(1000 / self.config.rate_hz))
+        request = encode_frame(payload, resync=self.config.resync)
+        timeout = self.config.telemetry_timeout_ms / 1000
+        for _ in range(self.config.configuration_attempts):
+            await self._send(request, configuration=True)
+            ready_task = asyncio.create_task(self._configuration_ready.wait())
+            done, _ = await asyncio.wait(
+                lifecycle_tasks | {ready_task},
+                timeout=timeout,
+                return_when=asyncio.FIRST_COMPLETED,
+            )
+            if ready_task in done:
+                return True
+            ready_task.cancel()
+            await asyncio.gather(ready_task, return_exceptions=True)
+            completed = done & lifecycle_tasks
+            if completed:
+                for task in completed:
+                    exception = task.exception()
+                    if exception:
+                        raise exception
+                return False
+        raise TransportDisconnected(
+            "telemetry configuration was not acknowledged with fresh matching telemetry"
+        )
+
     async def run(self, kill_event: asyncio.Event) -> None:
         tasks: set[asyncio.Task[None]] = set()
         try:
             await self.transport.connect()
-            now_ns = self.clock_ns()
-            request = encode_frame(
-                build_telemetry_request(round(1000 / self.config.rate_hz)),
-                resync=self.config.resync,
-            )
-            await self._send(request, now_ns, configuration=True)
             tasks = {
                 asyncio.create_task(self._receive_loop()),
-                asyncio.create_task(self._command_loop()),
                 asyncio.create_task(self._kill_watch(kill_event)),
             }
+            if not await self._configure(tasks):
+                return
+            tasks.add(asyncio.create_task(self._command_loop()))
             done, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
             for task in done:
                 exception = task.exception()

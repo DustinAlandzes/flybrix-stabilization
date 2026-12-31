@@ -70,9 +70,17 @@ class LinkMetrics:
             "rx_observed_hz": _rate(self.rx_times),
             "tx": interval_stats(tx_intervals),
             "rx": interval_stats(rx_intervals),
-            "ack_success_rate": (
+            "ack_response_delivery_rate": (
+                self.ack_responses / (self.ack_responses + len(self.pending))
+                if self.ack_responses or self.pending
+                else None
+            ),
+            "ack_acceptance_rate": (
                 self.ack_successes / self.ack_responses if self.ack_responses else None
             ),
+            "ack_requests": self.ack_responses + len(self.pending),
+            "ack_responses": self.ack_responses,
+            "ack_outstanding": len(self.pending),
             "ack_rtt_ns": {
                 "p50": _percentile(self.ack_rtt_ns, 0.50),
                 "p95": _percentile(self.ack_rtt_ns, 0.95),

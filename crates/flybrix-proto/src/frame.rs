@@ -22,9 +22,7 @@ pub fn encode_frame(payload: &[u8], out: &mut [u8]) -> Result<usize, Error> {
 
 /// Same as [`encode_frame`] but prefixed with a 0x00.
 ///
-/// The firmware's reader is not reset by a frame with a bad checksum; the bytes of the next frame
-/// get appended to the garbage and that frame is rejected too (observed with the firmware's own
-/// `CobsReader`, see `tools/golden`). A lone 0x00 forces the reader back to a clean state.
+/// The leading delimiter terminates any partial frame left by dropped bytes before this frame.
 /// Use this variant for every frame sent to the board over a lossy link.
 pub fn encode_frame_resync(payload: &[u8], out: &mut [u8]) -> Result<usize, Error> {
     if out.is_empty() {
@@ -58,11 +56,12 @@ fn finish(buf: &mut [u8], n: usize) -> Result<&[u8], Error> {
 
 /// Byte-at-a-time frame reader (the Rust counterpart of the firmware's `CobsReader<N>`).
 ///
-/// Unlike the firmware it resets cleanly after every bad frame, so one corrupted packet never
+/// Bad and overlong frames are discarded through their delimiter, so one corrupted packet never
 /// costs the next one. `N` bounds the encoded frame length; the firmware uses 1000.
 pub struct FrameReader<const N: usize> {
     buf: [u8; N],
     len: usize,
+    discarding: bool,
 }
 
 impl<const N: usize> Default for FrameReader<N> {
@@ -76,6 +75,7 @@ impl<const N: usize> FrameReader<N> {
         Self {
             buf: [0; N],
             len: 0,
+            discarding: false,
         }
     }
 
@@ -83,9 +83,16 @@ impl<const N: usize> FrameReader<N> {
     /// more bytes are needed; `Err` when a frame was discarded. The payload borrows the reader
     /// and is valid until the next call.
     pub fn push(&mut self, byte: u8) -> Result<Option<&[u8]>, Error> {
+        if self.discarding {
+            if byte == 0 {
+                self.discarding = false;
+            }
+            return Ok(None);
+        }
         if byte != 0 {
             if self.len == N {
                 self.len = 0;
+                self.discarding = true;
                 return Err(Error::Overflow);
             }
             self.buf[self.len] = byte;

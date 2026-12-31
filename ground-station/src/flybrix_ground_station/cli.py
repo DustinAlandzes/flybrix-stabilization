@@ -31,6 +31,11 @@ def _parser() -> argparse.ArgumentParser:
     choice = link.add_mutually_exclusive_group(required=True)
     choice.add_argument("--serial")
     choice.add_argument("--ble")
+    link.add_argument(
+        "--allow-unverified-ble",
+        action="store_true",
+        help="allow BLE despite unverified pairing, encryption, and reconnect behavior",
+    )
     link.add_argument("--rate", type=int, default=40)
     link.add_argument("--log", type=Path, help="write canonical JSONL link records")
     link.add_argument("--service-uuid")
@@ -107,6 +112,13 @@ async def _link(args: argparse.Namespace) -> None:
     if args.serial:
         transport = SerialTransport(args.serial)
     else:
+        if not args.allow_unverified_ble:
+            raise SystemExit(
+                "BLE control is disabled by default: pairing, bonding, encryption, and "
+                "reconnect behavior are unverified on Flybrix/Rigado hardware. Use USB "
+                "serial for bench testing, or pass --allow-unverified-ble only for a "
+                "controlled props-off hardware validation."
+            )
         kwargs = {
             name: value
             for name, value in {
