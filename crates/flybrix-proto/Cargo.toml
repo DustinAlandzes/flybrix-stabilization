@@ -1,0 +1,9 @@
+[package]
+name = "flybrix-proto"
+description = "Flybrix flight-board wire protocol: COBS + XOR-checksum framing, command builder, state decoder. no_std, no alloc."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
