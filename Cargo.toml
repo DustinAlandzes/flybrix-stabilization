@@ -1,0 +1,18 @@
+[workspace]
+resolver = "2"
+members = ["crates/flybrix-proto", "crates/flybrix-core"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.75"
+publish = false
+
+# Size-optimised, abort-on-panic. `panic = "abort"` is what flybrix-core needs on the MCU;
+# cargo ignores it for `cargo test`, so native tests still unwind normally.
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+panic = "abort"
+debug = false

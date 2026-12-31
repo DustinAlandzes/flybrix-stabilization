@@ -1,0 +1,4 @@
+# No default [build] target on purpose: `cargo test` must run natively on the dev machine.
+[alias]
+# Cross-build the staticlib the C++ firmware links:  cargo mcu
+mcu = "build -p flybrix-core --release --target thumbv7em-none-eabi"
