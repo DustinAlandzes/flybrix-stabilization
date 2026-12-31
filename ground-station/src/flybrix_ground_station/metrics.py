@@ -83,13 +83,18 @@ class LinkMetrics:
 
 
 def metrics_from_records(records: Iterable[dict[str, Any]]) -> LinkMetrics:
+    from .codec import FrameStreamDecoder
+
     metrics = LinkMetrics()
+    decoder = FrameStreamDecoder()
     for item in records:
         timestamp_ns = item["timestamp_ns"]
         if item["type"] == "tx":
             metrics.note_tx(timestamp_ns, item.get("command_mask"))
         elif item["type"] == "rx":
-            metrics.note_rx(timestamp_ns)
+            payloads, _ = decoder.feed(bytes.fromhex(item["wire_hex"]))
+            for _ in payloads:
+                metrics.note_rx(timestamp_ns)
         elif item["type"] == "state" and item.get("message") == "response":
             metrics.note_ack(timestamp_ns, item["mask"], item["ack"])
     return metrics

@@ -186,7 +186,6 @@ class GroundStationSession:
 
     def handle_bytes(self, chunk: bytes, now_ns: int | None = None) -> list[object]:
         now_ns = self.clock_ns() if now_ns is None else now_ns
-        self.metrics.note_rx(now_ns)
         if self.recorder:
             self.recorder.write(wire_record("rx", now_ns, chunk))
         payloads, errors = self.decoder.feed(chunk)
@@ -194,6 +193,7 @@ class GroundStationSession:
             self._record("error", now_ns, error=error)
         messages: list[object] = []
         for payload in payloads:
+            self.metrics.note_rx(now_ns)
             try:
                 message = decode_payload(payload)
             except ValueError as exc:

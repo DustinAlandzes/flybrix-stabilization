@@ -77,6 +77,17 @@ def test_stream_fragmentation_corruption_drop_and_recovery():
     assert not decoded and errors
 
 
+def test_stream_overflow_discards_through_delimiter_before_recovery():
+    good = encode_serial_rc(
+        AttitudeSetpoint(), SetpointLimits(), enabled=False, arm=False
+    )
+    decoder = FrameStreamDecoder(max_encoded=20)
+    valid_looking_tail = good[:-1]
+    decoded, errors = decoder.feed(b"\x55" * 21 + valid_looking_tail + b"\x00" + good)
+    assert errors == ["frame overflow"]
+    assert decoded == [decode_frame(good)]
+
+
 def test_malformed_payloads_are_rejected():
     with pytest.raises(CodecError, match="short"):
         decode_payload(b"\x00")

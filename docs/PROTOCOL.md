@@ -1,10 +1,9 @@
 # Flybrix wire protocol (firmware 1.6.x), as read from the source
 
-Source of truth: `flybrix-firmware` at commit `527cac1` (`cobs.h`, `cobs.cpp`, `serial.h`, `serial_impl.h`,
-`serial_subcommands.h`, `serial_substates.h`, `serialFork.cpp`, `receiver.cpp`, `command.cpp`, `control.cpp`).
-The Flybrix/flybrix "modernization" repo has byte-identical copies of these files (checked with `diff`), so the
-protocol below applies to both. `crates/flybrix-proto` implements it, and its tests use vectors produced by
-compiling the firmware's own `cobs.cpp` (`scripts/gen-golden.sh`).
+Source of truth: legacy `flybrix-firmware` at commit `527cac1`, plus the safety integration on branch
+`feat/rust-safety-integration` (`cobs.h`, `cobs.cpp`, `SafetyBridge.*`, `serial_subcommands.h`,
+`serial_substates.h`, `serialFork.cpp`, and `flybrix-firmware.ino`). `crates/flybrix-proto` implements the shared wire
+contract, and its tests use vectors produced by compiling the firmware's own `cobs.cpp` (`scripts/gen-golden.sh`).
 
 ## What differs from the plan this repo started from
 
@@ -14,7 +13,7 @@ compiling the firmware's own `cobs.cpp` (`scripts/gen-golden.sh`).
 | 20-byte `MSG_SETPOINT` / `MSG_TELEMETRY` structs | Variable-length messages: `type:u8, mask:u32, fields`. A setpoint (`SET_SERIAL_RC`) is 15 payload bytes, 18 on the wire. Telemetry length depends on a field mask. |
 | `ext_proto` | No such symbol or file in the firmware or in Flybrix/flybrix. |
 | An external-setpoint message might need adding | Not needed. `SET_SERIAL_RC` already takes throttle, pitch, roll, yaw and the aux (arm) bits. |
-| Tether over micro-USB to benchmark | USB bytes are read into a buffer that nothing consumes (`usb_comm.read()` has no caller). USB is output only in this firmware. See "USB input" below. |
+| Tether over micro-USB to benchmark | The legacy base did not consume USB input. The integration branch schedules USB reads and command processing for local bench use; timing still requires hardware measurement. |
 
 ## Framing
 
@@ -106,19 +105,19 @@ Read from the code. None of it has been measured on hardware.
   configured 20-byte chunk and takes about 3 ms on the 57600 baud UART. `bluetooth_get` drains the UART at 300 Hz and
   `bluetooth_processCommand` consumes **one** frame at 40 Hz. The reader keeps only the latest complete frame, so the
   firmware cannot consume commands faster than 40 Hz. This is not a claim about the achieved BLE rate.
-* **Parser recovery contract.** `CobsReader::AppendToBuffer` does not reset after a checksum failure. The next frame's
-  bytes are appended to the garbage and that frame fails too. The firmware-generated golden test demonstrates that a
-  bare `0x00` restores parsing before the next frame. Until the firmware parser resets itself on every delimiter, every
-  sender must use `encode_frame_resync`, which prefixes each frame with that delimiter. Rust `FrameReader` resets after
-  every completed or rejected frame.
-* **Timeout.** Each `SerialRc::query` (40 Hz tick) consumes the "fresh" flag. When no new frame arrived the tracker
-  returns the cached command as `Waiting` for `refresh_delay_tolerance = 40` ticks, about 1 s, and then `Timeout`.
-  The mux then falls through to the cPPM receiver if present, else a zero command. The effect of losing the link is
-  therefore: hold the last setpoint for about 1 s, then zero throttle with no ramp. `flybrix-core` replaces this with a
-  shorter timeout and a ramp. `fb_core_on_setpoint` records the local `micros()` value when a complete setpoint is
-  received; freshness never depends on a timestamp supplied by the sender.
-* **Source priority.** `RcMux<SerialRc, Receiver>`: serial is source 0 and wins while it is fresh. A cPPM transmitter
-  cannot override a live serial stream unless `SET_COMMAND_SOURCES` is changed, and that command also travels over BLE.
+* **Parser recovery contract.** `CobsReader::AppendToBuffer` resets after every accepted or rejected delimiter and
+  discards through the next delimiter after overflow. COBS decoding is bounded by the bytes received before the
+  delimiter, so a malformed block code cannot read beyond the frame. A corrupt, truncated, overflowed, or dropped
+  frame therefore cannot poison the following complete frame. A resync prefix remains accepted but is no longer
+  required for recovery.
+* **Timeout.** Before the first complete `SET_SERIAL_RC` frame, the safety task leaves `SerialRc` untouched and the
+  mux can select cPPM. The first complete serial frame activates serial ownership. From then on the 40 Hz safety task
+  continuously publishes guarded output, including zero/AUX-clear while disarmed, so the legacy `SerialRc` freshness
+  cache does not define link loss. `fb_core_on_setpoint` records local `micros()` receipt time; stale input enters the
+  shorter Rust failsafe and controlled ramp, then publishes disarmed zero output.
+* **Source priority.** `RcMux<SerialRc, Receiver>` gives serial source 0 priority. cPPM remains available before serial
+  activation. After a serial session activates ownership, guarded serial output retains priority until reboot; this
+  prevents an uncontrolled source handoff during failsafe.
 * **Arming.** The board arms itself when AUX1 is LOW: about 40 ticks of upright/stable checks, then
   `ThrottleLocked`, which needs throttle exactly 0 for more than 10 ticks before `Enabled`. After enabling it holds
   controls at zero for 80 ticks (2 s). A ground station must send throttle 0 with AUX1 LOW and wait for
@@ -128,20 +127,11 @@ Read from the code. None of it has been measured on hardware.
 
 ## USB input
 
-`USBComm::get()` appends bytes to a `CobsReaderBuffer`, but no code calls `usb_comm.read()`, so commands sent over
-USB are ignored in this firmware. USB output is only active in `BLUETOOTH_MIRROR` mode, and the default mode is
-`PERFORMANCE_REPORT`. To use a USB tether for bench tests, a patch like this is needed (untested sketch, not applied):
+The integration branch exposes `usb_readData()` and `SerialComm::processUsbCommand()`. The scheduler runs USB reads at
+100 Hz, command processing at 40 Hz, and USB writes at 100 Hz. Consuming a complete USB command selects
+`BLUETOOTH_MIRROR` output so responses and requested telemetry use the same binary protocol over USB. Bluetooth UART
+setup and pass-through remain unchanged.
 
-```cpp
-// serialFork.h / serialFork.cpp
-CobsReaderBuffer* usb_readData() { return usb_comm.read(); }
-// serial.h / serial.cpp, next to processBluetoothCommand()
-bool SerialComm::processUsbCommand() {
-    CobsReaderBuffer* in = usb_readData();
-    if (!in) return false;
-    ProcessData(*in, true);
-    return true;
-}
-// flybrix-firmware.ino: add a task {"process usb", usb_processCommand, hzToMicros(40)} and bump TASK_COUNT.
-// Responses go through writeSerial(), which only reaches USB when usb_mode is BLUETOOTH_MIRROR.
-```
+USB is a local bench transport, not an internet control path. Automated tests verify the task and protocol integration
+without opening a port. Actual USB enumeration, command/response flow, timing, and disconnect behavior remain hardware
+checks.

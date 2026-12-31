@@ -3,7 +3,8 @@ from io import StringIO
 
 import pytest
 
-from flybrix_ground_station.metrics import LinkMetrics
+from flybrix_ground_station.codec import encode_frame
+from flybrix_ground_station.metrics import LinkMetrics, metrics_from_records
 from flybrix_ground_station.recording import JsonlRecorder, canonical_json, read_jsonl, wire_record
 
 
@@ -21,6 +22,16 @@ def test_recorder_rejects_nonmonotonic_events():
     recorder.write({"type": "action", "timestamp_ns": 2})
     with pytest.raises(ValueError, match="monotonic"):
         recorder.write({"type": "action", "timestamp_ns": 1})
+
+
+def test_record_metrics_reassemble_frames_across_raw_chunks():
+    wire = encode_frame(b"payload")
+    split = len(wire) // 2
+    records = [
+        wire_record("rx", 10, wire[:split]),
+        wire_record("rx", 20, wire[split:] + wire),
+    ]
+    assert metrics_from_records(records).rx_times == [20, 20]
 
 
 def test_stable_observed_metrics_and_fifo_ack_matching():

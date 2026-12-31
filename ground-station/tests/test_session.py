@@ -88,6 +88,17 @@ def test_arm_requires_zero_requested_throttle():
         session.arm(10)
 
 
+def test_receive_metrics_count_decoded_frames_not_transport_chunks():
+    session = GroundStationSession(FakeTransport())
+    wire = state_wire(0)
+    split = len(wire) // 2
+    session.handle_bytes(wire[:split], 10)
+    assert session.metrics.rx_times == []
+    session.handle_bytes(wire[split:], 20)
+    session.handle_bytes(wire + wire, 30)
+    assert session.metrics.rx_times == [20, 30, 30]
+
+
 def test_rate_validation():
     with pytest.raises(ValueError):
         SessionConfig(rate_hz=19)

@@ -186,15 +186,21 @@ class FrameStreamDecoder:
 
     def __init__(self, max_encoded: int = 1000) -> None:
         self._buffer = bytearray()
+        self._discarding = False
         self.max_encoded = max_encoded
 
     def feed(self, chunk: bytes) -> tuple[list[bytes], list[str]]:
         payloads: list[bytes] = []
         errors: list[str] = []
         for byte in chunk:
+            if self._discarding:
+                if not byte:
+                    self._discarding = False
+                continue
             if byte:
                 if len(self._buffer) >= self.max_encoded:
                     self._buffer.clear()
+                    self._discarding = True
                     errors.append("frame overflow")
                 else:
                     self._buffer.append(byte)

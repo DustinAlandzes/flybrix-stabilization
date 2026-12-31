@@ -22,7 +22,7 @@ cd /projects/sandbox/flybrix-stabilization
   ground-station/tests/fixtures/session.jsonl
 ```
 
-Speed zero uses virtual time and performs no wall-clock sleeps. JSONL records carry monotonic nanoseconds and exact wire bytes as lowercase hex. Replay uses the production streaming decoder. Reports contain observed packet rates, interval jitter/gaps, ACK success, and FIFO-matched ACK RTT percentiles. ACK RTT is not command-to-effect latency; the latter requires hardware measurement. The tool does not claim a configured BLE interval or packet rate.
+Speed zero uses virtual time and performs no wall-clock sleeps. JSONL receive records preserve exact raw transport chunks with monotonic nanoseconds and lowercase hex wire bytes; chunk boundaries are not treated as packets. Replay uses the production streaming decoder, and receive rate/jitter/gap metrics timestamp each complete decoded frame. Reports also contain observed transmit rate, ACK success, and FIFO-matched ACK RTT percentiles. ACK RTT is not command-to-effect latency; the latter requires hardware measurement. The tool does not claim a configured BLE interval or packet rate.
 
 ## Local live link
 

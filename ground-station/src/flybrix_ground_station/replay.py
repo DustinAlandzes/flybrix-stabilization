@@ -23,11 +23,11 @@ def replay_file(path: str | Path, *, normalize: bool = False) -> list[dict[str, 
         if item["type"] == "tx":
             metrics.note_tx(timestamp_ns, item.get("command_mask"))
         elif item["type"] == "rx":
-            metrics.note_rx(timestamp_ns)
             payloads, errors = decoder.feed(bytes.fromhex(item["wire_hex"]))
             for error in errors:
                 output.append(record("error", timestamp_ns, error=error))
             for payload in payloads:
+                metrics.note_rx(timestamp_ns)
                 try:
                     message = decode_payload(payload)
                 except ValueError as exc:

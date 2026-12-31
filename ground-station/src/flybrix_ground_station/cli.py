@@ -4,6 +4,7 @@ import argparse
 import asyncio
 import json
 import sys
+from collections.abc import Awaitable, Callable
 from pathlib import Path
 
 from .metrics import metrics_from_records
@@ -38,6 +39,70 @@ def _parser() -> argparse.ArgumentParser:
     return parser
 
 
+async def _read_stdin_line(prompt: str) -> str:
+    print(prompt, end="", flush=True)
+    loop = asyncio.get_running_loop()
+    ready: asyncio.Future[str] = loop.create_future()
+    descriptor = sys.stdin.fileno()
+
+    def read_ready() -> None:
+        if not ready.done():
+            ready.set_result(sys.stdin.readline())
+
+    loop.add_reader(descriptor, read_ready)
+    try:
+        return await ready
+    finally:
+        loop.remove_reader(descriptor)
+
+
+async def _run_interactive(
+    session: GroundStationSession,
+    kill_event: asyncio.Event,
+    read_line: Callable[[str], Awaitable[str]] = _read_stdin_line,
+) -> None:
+    run_task = asyncio.create_task(session.run(kill_event))
+    try:
+        while not run_task.done():
+            input_task = asyncio.create_task(read_line("flybrix> "))
+            done, _ = await asyncio.wait(
+                {run_task, input_task}, return_when=asyncio.FIRST_COMPLETED
+            )
+            if run_task in done:
+                input_task.cancel()
+                await asyncio.gather(input_task, return_exceptions=True)
+                break
+
+            line = input_task.result().strip().split()
+            if not line:
+                if input_task.result() == "":
+                    kill_event.set()
+                    break
+                continue
+            if line == ["arm"]:
+                try:
+                    session.arm()
+                except RuntimeError as exc:
+                    print(str(exc), file=sys.stderr)
+            elif line[0] == "set" and len(line) == 5:
+                try:
+                    session.set_attitude(AttitudeSetpoint(*(int(value) for value in line[1:])))
+                except ValueError:
+                    print("set values must be integer counts", file=sys.stderr)
+            elif line == ["kill"]:
+                kill_event.set()
+                break
+            else:
+                print(
+                    "Commands: arm | set ROLL PITCH YAW_RATE THROTTLE | kill",
+                    file=sys.stderr,
+                )
+    finally:
+        if not run_task.done() and not kill_event.is_set():
+            kill_event.set()
+        await run_task
+
+
 async def _link(args: argparse.Namespace) -> None:
     if args.serial:
         transport = SerialTransport(args.serial)
@@ -58,36 +123,12 @@ async def _link(args: argparse.Namespace) -> None:
         transport, SessionConfig(rate_hz=args.rate), recorder=recorder
     )
     kill_event = asyncio.Event()
-    run_task = asyncio.create_task(session.run(kill_event))
     print("Commands: arm | set ROLL PITCH YAW_RATE THROTTLE | kill", file=sys.stderr)
     try:
-        while not run_task.done():
-            line = (await asyncio.to_thread(input, "flybrix> ")).strip().split()
-            if not line:
-                continue
-            if line == ["arm"]:
-                try:
-                    session.arm()
-                except RuntimeError as exc:
-                    print(str(exc), file=sys.stderr)
-            elif line[0] == "set" and len(line) == 5:
-                try:
-                    session.set_attitude(AttitudeSetpoint(*(int(value) for value in line[1:])))
-                except ValueError:
-                    print("set values must be integer counts", file=sys.stderr)
-            elif line == ["kill"]:
-                kill_event.set()
-                break
-            else:
-                print("Commands: arm | set ROLL PITCH YAW_RATE THROTTLE | kill", file=sys.stderr)
+        await _run_interactive(session, kill_event)
     finally:
-        if not kill_event.is_set():
-            kill_event.set()
-        try:
-            await run_task
-        finally:
-            if log_stream:
-                log_stream.close()
+        if log_stream:
+            log_stream.close()
 
 
 def main(argv: list[str] | None = None) -> int:
